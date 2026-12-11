@@ -39,18 +39,25 @@
         #camera-preview {
             display: none;
         }
-        
-        /* Vandiep */
-        #copyright {
-            position: absolute;
-            bottom: 10px;
-            right: 15px;
-            color: rgba(255, 255, 255, 0.3);
-            font-size: 12px;
-            z-index: 100;
-            font-family: sans-serif;
+
+        #audio-hint {
+            display: none;
+            position: fixed;
+            bottom: max(18px, env(safe-area-inset-bottom));
+            left: 50%;
+            transform: translateX(-50%);
+            z-index: 120;
+            padding: 8px 16px;
+            border-radius: 999px;
+            background: rgba(20, 4, 8, 0.72);
+            border: 1px solid rgba(255, 215, 0, 0.45);
+            color: #FFE4A8;
+            font-size: 13px;
+            letter-spacing: 0.2px;
             pointer-events: none;
-            font-style: italic;
+            backdrop-filter: blur(6px);
+            -webkit-backdrop-filter: blur(6px);
+            white-space: nowrap;
         }
 
         #error-log { display: none; position: absolute; top: 0; left: 0; color: red; background: rgba(0,0,0,0.8); z-index: 999; padding: 10px; }
@@ -58,11 +65,10 @@
 </head>
 <body>
     <div id="error-log"></div>
-
-    <!-- Vandiep -->
-    <div id="copyright">© by vandiep</div>
+    <div id="audio-hint">🎵 Chạm màn hình để bật nhạc</div>
 
     <div id="canvas-container"></div>
+    <audio id="bg-music" src="./snaptik.vn_7451543305642462482.mp3" loop preload="auto" playsinline webkit-playsinline></audio>
     <video class="input_video" playsinline webkit-playsinline muted style="display:none"></video>
     <canvas id="camera-preview"></canvas>
 
@@ -70,22 +76,68 @@
         // ==========================================
         // 1. RESOURCES CONFIG Vandiep
         // ==========================================
-        const MUSIC_URL = "./snaptik.vn_7451543305642462482.mp3";
-        let bgMusic = new Audio(MUSIC_URL);
-        bgMusic.loop = true; bgMusic.volume = 1.0;
+        const bgMusic = document.getElementById('bg-music');
+        const audioHint = document.getElementById('audio-hint');
+        bgMusic.loop = true;
+        bgMusic.volume = 1.0;
+
+        let musicUnlocked = false;
+
+        function setAudioHintVisible(visible) {
+            if (audioHint) audioHint.style.display = visible ? 'block' : 'none';
+        }
+
+        function tryPlayMusic() {
+            if (!bgMusic) return;
+            if (!bgMusic.paused && bgMusic.currentTime > 0) {
+                musicUnlocked = true;
+                setAudioHintVisible(false);
+                return;
+            }
+            bgMusic.muted = false;
+            bgMusic.volume = 1.0;
+            const playPromise = bgMusic.play();
+            if (playPromise && typeof playPromise.then === 'function') {
+                playPromise.then(() => {
+                    musicUnlocked = true;
+                    setAudioHintVisible(false);
+                }).catch(() => {
+                    setAudioHintVisible(true);
+                });
+            }
+        }
+
+        function unlockMusicOnGesture() {
+            if (musicUnlocked && !bgMusic.paused) return;
+            tryPlayMusic();
+        }
+
+        // Mobile Safari / Android Chrome reliably unlock audio on touchend & click;
+        // keep listeners active until playback genuinely starts (and recover if iOS camera pauses audio)
+        ['touchstart', 'touchend', 'pointerup', 'click', 'keydown'].forEach((evt) => {
+            window.addEventListener(evt, unlockMusicOnGesture, { passive: true, capture: true });
+        });
+
+        bgMusic.addEventListener('playing', () => {
+            musicUnlocked = true;
+            setAudioHintVisible(false);
+        });
+
+        bgMusic.addEventListener('pause', () => {
+            if (!document.hidden) {
+                musicUnlocked = false;
+                setAudioHintVisible(true);
+            }
+        });
+
+        document.addEventListener('visibilitychange', () => {
+            if (!document.hidden && bgMusic.paused) {
+                tryPlayMusic();
+            }
+        });
 
         function playMusic() {
-            bgMusic.play().catch(() => {
-                const unlock = () => {
-                    bgMusic.play().catch(() => {});
-                    window.removeEventListener('pointerdown', unlock);
-                    window.removeEventListener('keydown', unlock);
-                    window.removeEventListener('touchstart', unlock);
-                };
-                window.addEventListener('pointerdown', unlock, { once: true });
-                window.addEventListener('keydown', unlock, { once: true });
-                window.addEventListener('touchstart', unlock, { once: true });
-            });
+            tryPlayMusic();
         }
 
         const loader = new THREE.TextureLoader();
@@ -166,7 +218,7 @@
         let handX = 0.5;
 
         const isMobile = /Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || window.innerWidth < 768;
-        let controlMode = 'HAND';
+        let controlMode = 'POINTER';
         let handDetectedPreviously = false;
         let targetRotY = 0;
         let rotVelocity = 0;
@@ -1357,7 +1409,10 @@
                     height: 240,
                     facingMode: 'user'
                 });
-                Promise.resolve(cameraUtils.start()).catch(() => {
+                Promise.resolve(cameraUtils.start()).then(() => {
+                    // iOS Safari may interrupt audio session when camera initializes; resume if needed
+                    if (bgMusic.paused) tryPlayMusic();
+                }).catch(() => {
                     controlMode = 'POINTER';
                 });
             } catch (_) {
