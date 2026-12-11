@@ -1,0 +1,1374 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <title>Magic Christmas - Final Clean</title>
+    
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/control_utils/control_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+
+    <style>
+        html, body {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            background: radial-gradient(ellipse at 50% 86%, #180406 0%, #0a0103 30%, #020001 60%, #000000 100%);
+            font-family: 'Segoe UI', sans-serif;
+            touch-action: none;
+            overscroll-behavior: none;
+            user-select: none;
+            -webkit-user-select: none;
+            -webkit-touch-callout: none;
+            -webkit-tap-highlight-color: transparent;
+        }
+        #canvas-container {
+            width: 100%;
+            height: 100vh;
+            height: 100dvh;
+            display: block;
+            cursor: grab;
+        }
+        #canvas-container.dragging { cursor: grabbing; }
+
+        /* Camera Preview Vandiep */
+        #camera-preview {
+            display: none;
+        }
+        
+        /* Vandiep */
+        #copyright {
+            position: absolute;
+            bottom: 10px;
+            right: 15px;
+            color: rgba(255, 255, 255, 0.3);
+            font-size: 12px;
+            z-index: 100;
+            font-family: sans-serif;
+            pointer-events: none;
+            font-style: italic;
+        }
+
+        #error-log { display: none; position: absolute; top: 0; left: 0; color: red; background: rgba(0,0,0,0.8); z-index: 999; padding: 10px; }
+    </style>
+</head>
+<body>
+    <div id="error-log"></div>
+
+    <!-- Vandiep -->
+    <div id="copyright">© by vandiep</div>
+
+    <div id="canvas-container"></div>
+    <video class="input_video" playsinline webkit-playsinline muted style="display:none"></video>
+    <canvas id="camera-preview"></canvas>
+
+    <script>
+        // ==========================================
+        // 1. RESOURCES CONFIG Vandiep
+        // ==========================================
+        const MUSIC_URL = "./snaptik.vn_7451543305642462482.mp3";
+        let bgMusic = new Audio(MUSIC_URL);
+        bgMusic.loop = true; bgMusic.volume = 1.0;
+
+        function playMusic() {
+            bgMusic.play().catch(() => {
+                const unlock = () => {
+                    bgMusic.play().catch(() => {});
+                    window.removeEventListener('pointerdown', unlock);
+                    window.removeEventListener('keydown', unlock);
+                    window.removeEventListener('touchstart', unlock);
+                };
+                window.addEventListener('pointerdown', unlock, { once: true });
+                window.addEventListener('keydown', unlock, { once: true });
+                window.addEventListener('touchstart', unlock, { once: true });
+            });
+        }
+
+        const loader = new THREE.TextureLoader();
+        const photoFiles = [
+            './images/1796952888070_5048881185944611714_5048881185944611714_a7dffcc1aff4f19d5e6b15c61dc90164.jpg',
+            './images/1796952888162_5048881185944611714_5048881185944611714_e1a04786cb2dbf0ca31907e578eeca66.jpg',
+            './images/1796952888209_5048881185944611714_5048881185944611714_410349ad237716e3da3fd685abfda2c9.jpg',
+            './images/1796952888334_5048881185944611714_5048881185944611714_508155d2a6f0e306607b2cc4722bb23e.jpg',
+            './images/1796952888414_5048881185944611714_5048881185944611714_128987455e79da07fd71d96a3a4072d1.jpg'
+        ];
+        const photoTextures = [];
+        photoFiles.forEach((f, i) => photoTextures[i] = loader.load(f));
+
+        function createCustomTexture(type) {
+            const canvas = document.createElement('canvas');
+            canvas.width = 128; canvas.height = 128;
+            const ctx = canvas.getContext('2d');
+            const cx = 64, cy = 64;
+
+            if (type === 'gold_glow') {
+                const grd = ctx.createRadialGradient(cx, cy, 0, cx, cy, 40);
+                grd.addColorStop(0, '#FFFFFF'); 
+                grd.addColorStop(0.2, '#FFFFE0'); 
+                grd.addColorStop(0.5, '#FFD700');
+                grd.addColorStop(1, 'rgba(0,0,0,0)');
+                ctx.fillStyle = grd; ctx.fillRect(0,0,128,128);
+
+            } else if (type === 'red_light') {
+                const grd = ctx.createRadialGradient(cx, cy, 0, cx, cy, 50);
+                grd.addColorStop(0, '#FFAAAA'); 
+                grd.addColorStop(0.3, '#FF0000'); 
+                grd.addColorStop(1, 'rgba(0,0,0,0)');
+                ctx.fillStyle = grd; ctx.fillRect(0,0,128,128);
+
+            } else if (type === 'gift_red') {
+                ctx.fillStyle = '#D32F2F'; ctx.fillRect(20, 20, 88, 88);
+                ctx.fillStyle = '#FFD700'; ctx.fillRect(54, 20, 20, 88); ctx.fillRect(20, 54, 88, 20);
+                ctx.strokeStyle = "rgba(0,0,0,0.3)"; ctx.lineWidth=2; ctx.strokeRect(20,20,88,88);
+            }
+            return new THREE.CanvasTexture(canvas);
+        }
+
+        const textures = {
+            gold: createCustomTexture('gold_glow'),
+            red: createCustomTexture('red_light'),
+            gift: createCustomTexture('gift_red')
+        };
+
+        // ==========================================
+        // 2. SYSTEM CONFIG Vandiep
+        // ==========================================
+        const CONFIG = {
+            goldCount: 2400,
+            redCount: 340,
+            giftCount: 165,
+            explodeRadius: 65,  
+            photoOrbitRadius: 25,
+            treeHeight: 80,
+            treeBaseRadius: 34,
+            treeBaseY: -38
+        };
+
+        let scene, camera, renderer;
+        let groupGold, groupRed, groupGift; 
+        let photoMeshes = [];    
+        let titleMesh, starMesh, loveMesh;
+        let rosePetalGroups = [];
+        let roseBokehPoints = null;
+        let roseFloorGlow = null;
+        let roseLights = null;
+        let starFieldLayers = [];
+        let shootingStars = [];
+        const petalDummy = new THREE.Object3D();
+        let lastFrameTime = Date.now() * 0.001;
+        
+        let state = 'TREE'; 
+        let selectedIndex = 0;
+        let handX = 0.5;
+
+        const isMobile = /Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || window.innerWidth < 768;
+        let controlMode = 'HAND';
+        let handDetectedPreviously = false;
+        let targetRotY = 0;
+        let rotVelocity = 0;
+        let isPointerDragging = false;
+        const raycaster = new THREE.Raycaster();
+        const pointerNDC = new THREE.Vector2();
+
+        function updateResponsiveCamera() {
+            if (!camera || !renderer) return;
+            const w = window.innerWidth;
+            const h = window.innerHeight;
+            const aspect = w / Math.max(1, h);
+            camera.aspect = aspect;
+            // Pull camera back on narrow portrait mobile screens so tree, text & orbiting photos fit cleanly
+            camera.position.z = (aspect < 1.0)
+                ? Math.min(185, Math.max(100, 42 / (0.5774 * aspect)))
+                : 100;
+            camera.updateProjectionMatrix();
+            renderer.setSize(w, h);
+        }
+
+        // ==========================================
+        // 3. THREE.JS SYSTEM Vandiep
+        // ==========================================
+        function init3D() {
+            const container = document.getElementById('canvas-container');
+            scene = new THREE.Scene();
+            scene.fog = new THREE.FogExp2(0x060102, 0.0032);
+
+            camera = new THREE.PerspectiveCamera(60, window.innerWidth/window.innerHeight, 0.1, 1000);
+            renderer = new THREE.WebGLRenderer({ antialias: !isMobile, alpha: true, powerPreference: 'high-performance' });
+            renderer.setClearColor(0x000000, 0);
+            renderer.setPixelRatio(Math.min(window.devicePixelRatio, isMobile ? 1.5 : 2));
+            updateResponsiveCamera();
+            container.appendChild(renderer.domElement);
+
+            initStarrySky();
+            initRoseBackdrop();
+
+            groupGold = createParticleSystem('gold', CONFIG.goldCount, 2.0);
+            groupRed = createParticleSystem('red', CONFIG.redCount, 3.5); 
+            groupGift = createParticleSystem('gift', CONFIG.giftCount, 3.0); 
+
+            createPhotos();
+            createDecorations();
+            initPointerControls();
+            lastFrameTime = Date.now() * 0.001;
+            animate();
+        }
+
+        // ==========================================
+        // ROSE PETAL 3D BACKDROP SYSTEM
+        // ==========================================
+        function createRosePetalGeometry() {
+            const w = 1.35, h = 1.65;
+            const geo = new THREE.PlaneGeometry(w, h, 6, 8);
+            const pos = geo.attributes.position;
+
+            for (let i = 0; i < pos.count; i++) {
+                const x = pos.getX(i);
+                const y = pos.getY(i);
+                const u = x / (w * 0.5);        // -1 .. 1
+                const v = (y + h * 0.5) / h;    //  0 (base claw) .. 1 (upper rim)
+
+                // Organic obovate rose petal width profile
+                const widthProfile = Math.pow(Math.sin(Math.min(1, Math.max(0, v)) * Math.PI), 0.62) * (0.45 + 0.72 * Math.pow(v, 0.45));
+                const newX = x * (0.14 * (1 - v) + widthProfile);
+
+                // Subtle delicate heart-dip at the center of the upper rim
+                const topNotch = (v > 0.75)
+                    ? -0.085 * Math.pow((v - 0.75) / 0.25, 2) * Math.exp(-u * u * 6.0)
+                    : 0;
+                const newY = y + topNotch;
+
+                // Natural 3D petal cupping + graceful backward top curl + subtle organic wave
+                const cup = (1 - u * u) * Math.sin(v * Math.PI) * 0.27;
+                const tipCurl = (v > 0.66)
+                    ? -Math.pow((v - 0.66) / 0.34, 2.2) * (0.30 + 0.10 * u * u)
+                    : 0;
+                const ruffle = Math.sin(u * 2.8 + v * 3.1) * 0.035 * v;
+                const newZ = cup + tipCurl + ruffle;
+
+                pos.setXYZ(i, newX, newY, newZ);
+            }
+
+            geo.computeVertexNormals();
+            return geo;
+        }
+
+        function createRosePetalTexture(palette) {
+            const size = 256;
+            const canvas = document.createElement('canvas');
+            canvas.width = size;
+            canvas.height = size;
+            const ctx = canvas.getContext('2d');
+
+            // 1. Velvet base gradient (bottom = base claw, top = luminous petal rim)
+            const baseGrad = ctx.createLinearGradient(0, size, 0, 0);
+            baseGrad.addColorStop(0.0, palette.base);
+            baseGrad.addColorStop(0.28, palette.deep);
+            baseGrad.addColorStop(0.72, palette.mid);
+            baseGrad.addColorStop(0.93, palette.rim);
+            baseGrad.addColorStop(1.0, palette.highlight);
+            ctx.fillStyle = baseGrad;
+            ctx.fillRect(0, 0, size, size);
+
+            // 2. Soft luminous warm-gold & crimson center sheen
+            const blushGrad = ctx.createRadialGradient(size * 0.5, size * 0.32, 8, size * 0.5, size * 0.42, size * 0.54);
+            blushGrad.addColorStop(0, palette.sheen);
+            blushGrad.addColorStop(0.55, 'rgba(255, 196, 150, 0.10)');
+            blushGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+            ctx.fillStyle = blushGrad;
+            ctx.fillRect(0, 0, size, size);
+
+            // 3. Delicate organic radiating veins from base claw to upper rim
+            ctx.save();
+            const veinCount = 22;
+            for (let i = 0; i < veinCount; i++) {
+                const t = (i / (veinCount - 1)) * 2 - 1;
+                ctx.beginPath();
+                ctx.moveTo(size * 0.5 + t * 14, size * 0.98);
+                ctx.bezierCurveTo(
+                    size * 0.5 + t * 48, size * 0.68,
+                    size * 0.5 + t * 96, size * 0.36,
+                    size * 0.5 + t * 124, size * 0.03
+                );
+                ctx.strokeStyle = (i % 2 === 0) ? 'rgba(255, 214, 178, 0.13)' : 'rgba(48, 2, 10, 0.18)';
+                ctx.lineWidth = (i % 3 === 0) ? 1.3 : 0.85;
+                ctx.stroke();
+            }
+            ctx.restore();
+
+            // 4. Warm golden shimmer kissing the upper petal rim & base claw
+            const rimGlow = ctx.createLinearGradient(0, 0, 0, size * 0.24);
+            rimGlow.addColorStop(0, 'rgba(255, 215, 145, 0.32)');
+            rimGlow.addColorStop(1, 'rgba(255, 215, 145, 0)');
+            ctx.fillStyle = rimGlow;
+            ctx.fillRect(0, 0, size, size * 0.26);
+
+            const clawGrad = ctx.createRadialGradient(size * 0.5, size * 0.96, 2, size * 0.5, size * 0.96, 42);
+            clawGrad.addColorStop(0, 'rgba(255, 215, 150, 0.28)');
+            clawGrad.addColorStop(1, 'rgba(255, 215, 150, 0)');
+            ctx.fillStyle = clawGrad;
+            ctx.fillRect(0, 0, size, size);
+
+            // 5. Silky luminous feathered alpha edge matching the ethereal tree style
+            ctx.globalCompositeOperation = 'destination-in';
+            const edgeMask = ctx.createRadialGradient(size * 0.5, size * 0.5, size * 0.26, size * 0.5, size * 0.5, size * 0.52);
+            edgeMask.addColorStop(0.0, 'rgba(255,255,255,0.96)');
+            edgeMask.addColorStop(0.72, 'rgba(255,255,255,0.88)');
+            edgeMask.addColorStop(0.92, 'rgba(255,255,255,0.42)');
+            edgeMask.addColorStop(1.0, 'rgba(255,255,255,0.0)');
+            ctx.fillStyle = edgeMask;
+            ctx.fillRect(0, 0, size, size);
+            ctx.globalCompositeOperation = 'source-over';
+
+            const tex = new THREE.CanvasTexture(canvas);
+            tex.needsUpdate = true;
+            return tex;
+        }
+
+        function createSoftGlowTexture(innerColor, midColor) {
+            const canvas = document.createElement('canvas');
+            canvas.width = 256; canvas.height = 256;
+            const ctx = canvas.getContext('2d');
+            const grd = ctx.createRadialGradient(128, 128, 0, 128, 128, 128);
+            grd.addColorStop(0, innerColor);
+            grd.addColorStop(0.4, midColor);
+            grd.addColorStop(1, 'rgba(0,0,0,0)');
+            ctx.fillStyle = grd;
+            ctx.fillRect(0, 0, 256, 256);
+            return new THREE.CanvasTexture(canvas);
+        }
+
+        function initRoseBackdrop() {
+            // Cinematic warm gold + crimson lighting anchored to the Christmas tree
+            const ambient = new THREE.AmbientLight(0x6e2630, 0.58);
+            const warmTreeLight = new THREE.PointLight(0xffc966, 3.1, 210);
+            warmTreeLight.position.set(0, -10, 14);
+
+            const keyRoseLight = new THREE.DirectionalLight(0xffb08a, 0.62);
+            keyRoseLight.position.set(35, 65, 70);
+
+            const rimCrimsonLight = new THREE.DirectionalLight(0xb8102c, 0.85);
+            rimCrimsonLight.position.set(-55, -16, -65);
+
+            scene.add(ambient, warmTreeLight, keyRoseLight, rimCrimsonLight);
+            roseLights = { ambient, warmTreeLight, keyRoseLight, rimCrimsonLight };
+
+            // Warm golden-to-crimson reflection pool beneath the Christmas tree
+            const floorGlowTex = createSoftGlowTexture('rgba(255, 196, 98, 0.30)', 'rgba(168, 18, 42, 0.14)');
+            const floorGlowMat = new THREE.MeshBasicMaterial({
+                map: floorGlowTex,
+                transparent: true,
+                opacity: 0.72,
+                blending: THREE.AdditiveBlending,
+                depthWrite: false,
+                side: THREE.DoubleSide
+            });
+            roseFloorGlow = new THREE.Mesh(new THREE.PlaneGeometry(290, 140), floorGlowMat);
+            roseFloorGlow.rotation.x = -Math.PI / 2;
+            roseFloorGlow.position.set(0, -40.2, -4);
+            scene.add(roseFloorGlow);
+
+            // Warm golden-crimson light motes rising gently from the petal carpet into the tree glow
+            const bokehCount = 140;
+            const bPos = new Float32Array(bokehCount * 3);
+            const bColors = new Float32Array(bokehCount * 3);
+            const bMeta = [];
+            const bokehPalette = [0xffd700, 0xffb36b, 0xff4560, 0xffe4a0];
+
+            for (let i = 0; i < bokehCount; i++) {
+                const bz = -48 + Math.random() * 82;
+                const halfSpanX = (100 - bz) * 1.22;
+                const bx = (Math.random() - 0.5) * 2 * halfSpanX;
+                const by = -39.6 + Math.random() * 6.0;
+                bPos[i * 3] = bx;
+                bPos[i * 3 + 1] = by;
+                bPos[i * 3 + 2] = bz;
+
+                const c = new THREE.Color(bokehPalette[i % bokehPalette.length]);
+                const dim = 0.32 + Math.random() * 0.48;
+                bColors[i * 3] = c.r * dim;
+                bColors[i * 3 + 1] = c.g * dim;
+                bColors[i * 3 + 2] = c.b * dim;
+
+                bMeta.push({
+                    baseX: bx,
+                    baseY: -39.6 + Math.random() * 2.2,
+                    speedY: 0.32 + Math.random() * 0.6,
+                    maxLift: 4.5 + Math.random() * 4.5,
+                    swayAmp: 0.9 + Math.random() * 2.0,
+                    swayFreq: 0.35 + Math.random() * 0.45,
+                    phase: Math.random() * Math.PI * 2
+                });
+            }
+
+            const bokehGeo = new THREE.BufferGeometry();
+            bokehGeo.setAttribute('position', new THREE.Float32BufferAttribute(bPos, 3));
+            bokehGeo.setAttribute('color', new THREE.BufferAttribute(bColors, 3));
+            bokehGeo.userData = { meta: bMeta };
+
+            const bokehTex = createSoftGlowTexture('rgba(255, 240, 210, 0.95)', 'rgba(255, 110, 90, 0.30)');
+            const bokehMat = new THREE.PointsMaterial({
+                size: 2.0,
+                map: bokehTex,
+                transparent: true,
+                opacity: 0.48,
+                vertexColors: true,
+                blending: THREE.AdditiveBlending,
+                depthWrite: false,
+                sizeAttenuation: true
+            });
+            roseBokehPoints = new THREE.Points(bokehGeo, bokehMat);
+            scene.add(roseBokehPoints);
+
+            // 3 cohesive Christmas velvet crimson & warm rose-gold petal palettes (3 draw calls total)
+            const petalGeo = createRosePetalGeometry();
+            const palettes = [
+                {
+                    // Deep Royal Ruby Crimson (anchors the dark velvet floor)
+                    base: '#210106', deep: '#690616', mid: '#a61028',
+                    rim: '#d42c44', highlight: '#ff7d7d',
+                    sheen: 'rgba(255, 140, 120, 0.22)',
+                    emissive: 0x2a0309
+                },
+                {
+                    // Warm Christmas Crimson Rose (matches the red lights & gifts on the tree)
+                    base: '#3b040c', deep: '#8f0d22', mid: '#cc223c',
+                    rim: '#f05668', highlight: '#ffa89e',
+                    sheen: 'rgba(255, 185, 140, 0.26)',
+                    emissive: 0x3b060f
+                },
+                {
+                    // Champagne Rose-Gold Blush (bridges warm tree gold with crimson rose)
+                    base: '#540c18', deep: '#a8223a', mid: '#de4d62',
+                    rim: '#f7948e', highlight: '#ffe0b8',
+                    sheen: 'rgba(255, 218, 165, 0.30)',
+                    emissive: 0x3d0c14
+                }
+            ];
+
+            const floorCountPerGroup = isMobile ? 260 : 450; // Lush carpet tuned for smooth 60fps on both desktop & mobile
+            const camZInit = camera ? camera.position.z : 100;
+            const maxCarpetZ = Math.max(36, camZInit - 62);
+
+            palettes.forEach((pal) => {
+                const tex = createRosePetalTexture(pal);
+                const mat = new THREE.MeshStandardMaterial({
+                    map: tex,
+                    roughness: 0.50,
+                    metalness: 0.12,
+                    emissive: new THREE.Color(pal.emissive),
+                    emissiveIntensity: 0.48,
+                    transparent: true,
+                    opacity: 0.78,
+                    depthWrite: false,
+                    side: THREE.DoubleSide
+                });
+
+                const instMesh = new THREE.InstancedMesh(petalGeo, mat, floorCountPerGroup);
+                instMesh.frustumCulled = false;
+
+                const instances = [];
+
+                for (let i = 0; i < floorCountPerGroup; i++) {
+                    const isTreeCluster = i < Math.floor(floorCountPerGroup * 0.24);
+                    const isGentleFlutter = Math.random() < 0.14;
+
+                    if (isTreeCluster) {
+                        // Extra lush ring right under & around the Christmas tree base
+                        const angle = Math.random() * Math.PI * 2;
+                        const radius = 3 + Math.pow(Math.random(), 0.72) * 44;
+                        const baseY = -38.3 - Math.random() * 2.0;
+
+                        instances.push({
+                            mode: 'cluster',
+                            angle,
+                            radius,
+                            baseY,
+                            scale: 0.56 + Math.random() * 0.44,
+                            orbitSpeed: (0.012 + Math.random() * 0.022) * (Math.random() < 0.55 ? 1 : -1),
+                            liftAmp: isGentleFlutter ? (1.2 + Math.random() * 2.4) : (0.16 + Math.random() * 0.48),
+                            liftFreq: isGentleFlutter ? (0.45 + Math.random() * 0.45) : (0.35 + Math.random() * 0.4),
+                            phase: Math.random() * Math.PI * 2,
+                            tiltX: -Math.PI / 2 + (Math.random() - 0.5) * 0.5,
+                            tiltZ: (Math.random() - 0.5) * 0.5,
+                            yaw: Math.random() * Math.PI * 2,
+                            isGentleFlutter
+                        });
+                    } else {
+                        // Full-width ground carpet stretching edge-to-edge including bottom-left & bottom-right corners
+                        // Slightly denser toward foreground/midground so corners look rich and natural
+                        const z = -52 + Math.pow(Math.random(), 0.82) * (maxCarpetZ + 52);
+                        const halfSpanX = (camZInit - z) * 1.32;
+                        const x = (Math.random() - 0.5) * 2 * halfSpanX;
+                        const baseY = -38.6 - Math.random() * 2.2;
+                        const depthScale = Math.max(0.72, Math.min(1.08, 0.88 + (z / 120) * 0.2));
+
+                        instances.push({
+                            mode: 'carpet',
+                            x,
+                            z,
+                            halfSpanX,
+                            baseY,
+                            scale: (0.54 + Math.random() * 0.46) * depthScale,
+                            driftSpeed: 0.45 + Math.random() * 1.15,
+                            swayZ: 0.4 + Math.random() * 1.2,
+                            liftAmp: isGentleFlutter ? (1.1 + Math.random() * 2.3) : (0.14 + Math.random() * 0.42),
+                            liftFreq: isGentleFlutter ? (0.42 + Math.random() * 0.48) : (0.32 + Math.random() * 0.38),
+                            phase: Math.random() * Math.PI * 2,
+                            tiltX: -Math.PI / 2 + (Math.random() - 0.5) * 0.52,
+                            tiltZ: (Math.random() - 0.5) * 0.52,
+                            yaw: Math.random() * Math.PI * 2,
+                            isGentleFlutter
+                        });
+                    }
+                }
+
+                scene.add(instMesh);
+                rosePetalGroups.push({ mesh: instMesh, mat, instances });
+            });
+        }
+
+        function updateRoseBackdrop(time, dt) {
+            const isHeart = (state === 'HEART');
+            const breezeDir = (state === 'EXPLODE')
+                ? (controlMode === 'HAND' ? (handX - 0.5) * 3.2 : Math.max(-3.5, Math.min(3.5, 0.65 + rotVelocity * 28)))
+                : 0.65;
+            const breezeBoost = (state === 'EXPLODE')
+                ? (controlMode === 'HAND' ? (1 + Math.abs(handX - 0.5) * 1.5) : (1 + Math.min(2.2, Math.abs(rotVelocity) * 18)))
+                : (isHeart ? 1.35 : 1.0);
+
+            // Subtle romantic glow shift when Heart gesture is active
+            if (roseLights) {
+                const targetEmissive = isHeart ? 0.78 : 0.48;
+                roseLights.keyRoseLight.intensity += ((isHeart ? 0.95 : 0.62) - roseLights.keyRoseLight.intensity) * 0.05;
+                roseLights.warmTreeLight.intensity += ((isHeart ? 2.4 : 3.1) - roseLights.warmTreeLight.intensity) * 0.05;
+                rosePetalGroups.forEach(g => {
+                    g.mat.emissiveIntensity += (targetEmissive - g.mat.emissiveIntensity) * 0.05;
+                });
+            }
+
+            if (roseFloorGlow) {
+                roseFloorGlow.material.opacity = (isHeart ? 0.82 : 0.64) + Math.sin(time * 1.4) * 0.07;
+            }
+
+            // Update low ground rose shimmer right above the petal carpet
+            if (roseBokehPoints) {
+                const pos = roseBokehPoints.geometry.attributes.position.array;
+                const meta = roseBokehPoints.geometry.userData.meta;
+                for (let i = 0; i < meta.length; i++) {
+                    const m = meta[i];
+                    pos[i * 3] = m.baseX + Math.sin(time * m.swayFreq + m.phase) * m.swayAmp;
+                    pos[i * 3 + 1] += m.speedY * dt;
+                    if (pos[i * 3 + 1] > m.baseY + m.maxLift) {
+                        pos[i * 3 + 1] = m.baseY;
+                    }
+                }
+                roseBokehPoints.geometry.attributes.position.needsUpdate = true;
+            }
+
+            // Update 3D rose petal bed spanning full width beneath the Christmas tree
+            rosePetalGroups.forEach(({ mesh, instances }) => {
+                for (let i = 0; i < instances.length; i++) {
+                    const p = instances[i];
+
+                    if (p.mode === 'cluster') {
+                        p.angle += p.orbitSpeed * breezeBoost * dt;
+                        const waveRipple = Math.sin(time * 0.65 + p.radius * 0.08 + p.angle * 2.0);
+                        const rad = p.radius + waveRipple * 0.5;
+                        const cx = Math.cos(p.angle) * rad * 1.15;
+                        const cz = Math.sin(p.angle) * rad * 0.92;
+
+                        const liftWave = Math.sin(time * p.liftFreq + p.phase);
+                        const liftCurve = p.isGentleFlutter
+                            ? Math.pow(Math.max(0, liftWave), 1.6) * p.liftAmp
+                            : Math.max(0, liftWave) * p.liftAmp;
+                        const cy = p.baseY + liftCurve + waveRipple * 0.16;
+
+                        petalDummy.position.set(cx, cy, cz);
+                        petalDummy.rotation.set(
+                            p.tiltX + liftWave * (p.isGentleFlutter ? 0.42 : 0.14),
+                            p.yaw + time * (p.isGentleFlutter ? 0.32 : 0.08) + p.angle * 0.4,
+                            p.tiltZ + Math.cos(time * p.liftFreq + p.phase) * (p.isGentleFlutter ? 0.35 : 0.12)
+                        );
+                    } else {
+                        // Gentle breeze drift across the entire width + seamless edge wrap
+                        p.x += p.driftSpeed * breezeDir * breezeBoost * dt;
+                        if (p.x > p.halfSpanX) p.x -= p.halfSpanX * 2;
+                        if (p.x < -p.halfSpanX) p.x += p.halfSpanX * 2;
+
+                        const waveRipple = Math.sin(time * 0.6 + p.x * 0.035 + p.z * 0.045);
+                        const liftWave = Math.sin(time * p.liftFreq + p.phase);
+                        const liftCurve = p.isGentleFlutter
+                            ? Math.pow(Math.max(0, liftWave), 1.6) * p.liftAmp
+                            : Math.max(0, liftWave) * p.liftAmp;
+
+                        const cx = p.x;
+                        const cz = p.z + Math.sin(time * 0.35 + p.phase) * p.swayZ;
+                        const cy = p.baseY + liftCurve + waveRipple * 0.18;
+
+                        petalDummy.position.set(cx, cy, cz);
+                        petalDummy.rotation.set(
+                            p.tiltX + liftWave * (p.isGentleFlutter ? 0.40 : 0.14),
+                            p.yaw + time * (p.isGentleFlutter ? 0.28 : 0.07) + waveRipple * 0.25,
+                            p.tiltZ + Math.cos(time * p.liftFreq + p.phase) * (p.isGentleFlutter ? 0.32 : 0.12)
+                        );
+                    }
+
+                    petalDummy.scale.set(p.scale, p.scale, p.scale);
+                    petalDummy.updateMatrix();
+                    mesh.setMatrixAt(i, petalDummy.matrix);
+                }
+                mesh.instanceMatrix.needsUpdate = true;
+            });
+        }
+
+        // ==========================================
+        // STARRY NIGHT SKY & SHOOTING STARS
+        // ==========================================
+        function createStarTexture(withGlint) {
+            const size = 128;
+            const canvas = document.createElement('canvas');
+            canvas.width = size; canvas.height = size;
+            const ctx = canvas.getContext('2d');
+            const c = size / 2;
+
+            const core = ctx.createRadialGradient(c, c, 0, c, c, withGlint ? 46 : 40);
+            core.addColorStop(0.0, 'rgba(255, 255, 255, 1.0)');
+            core.addColorStop(0.18, 'rgba(255, 250, 240, 0.85)');
+            core.addColorStop(0.45, 'rgba(215, 232, 255, 0.22)');
+            core.addColorStop(1.0, 'rgba(0, 0, 0, 0)');
+            ctx.fillStyle = core;
+            ctx.fillRect(0, 0, size, size);
+
+            if (withGlint) {
+                // Delicate 4-point diamond starlight rays
+                ctx.save();
+                ctx.translate(c, c);
+                for (let r = 0; r < 2; r++) {
+                    ctx.rotate(Math.PI / 2);
+                    const ray = ctx.createLinearGradient(-58, 0, 58, 0);
+                    ray.addColorStop(0.0, 'rgba(255,255,255,0)');
+                    ray.addColorStop(0.42, 'rgba(230,242,255,0.22)');
+                    ray.addColorStop(0.5, 'rgba(255,255,255,0.92)');
+                    ray.addColorStop(0.58, 'rgba(230,242,255,0.22)');
+                    ray.addColorStop(1.0, 'rgba(255,255,255,0)');
+                    ctx.fillStyle = ray;
+                    ctx.beginPath();
+                    ctx.ellipse(0, 0, 58, 2.2, 0, 0, Math.PI * 2);
+                    ctx.fill();
+                }
+                ctx.restore();
+            }
+
+            return new THREE.CanvasTexture(canvas);
+        }
+
+        function createShootingStarTexture() {
+            const canvas = document.createElement('canvas');
+            canvas.width = 256; canvas.height = 32;
+            const ctx = canvas.getContext('2d');
+
+            const grad = ctx.createLinearGradient(0, 16, 256, 16);
+            grad.addColorStop(0.0, 'rgba(255, 255, 255, 0)');
+            grad.addColorStop(0.55, 'rgba(210, 232, 255, 0.25)');
+            grad.addColorStop(0.88, 'rgba(255, 244, 224, 0.85)');
+            grad.addColorStop(0.96, 'rgba(255, 255, 255, 1.0)');
+            grad.addColorStop(1.0, 'rgba(255, 255, 255, 0)');
+            ctx.fillStyle = grad;
+            ctx.fillRect(0, 13, 256, 6);
+
+            const head = ctx.createRadialGradient(244, 16, 0, 244, 16, 14);
+            head.addColorStop(0.0, 'rgba(255, 255, 255, 1)');
+            head.addColorStop(0.45, 'rgba(255, 238, 210, 0.55)');
+            head.addColorStop(1.0, 'rgba(255, 255, 255, 0)');
+            ctx.fillStyle = head;
+            ctx.fillRect(228, 0, 28, 32);
+
+            return new THREE.CanvasTexture(canvas);
+        }
+
+        function initStarrySky() {
+            const starPalette = [0xffffff, 0xdbeaff, 0xfff3d6, 0xc8deff, 0xffe4ef];
+
+            function buildStarLayer(count, size, withGlint, minOpacity) {
+                const positions = new Float32Array(count * 3);
+                const colors = new Float32Array(count * 3);
+                const baseColors = new Float32Array(count * 3);
+                const phases = new Float32Array(count);
+                const speeds = new Float32Array(count);
+
+                for (let i = 0; i < count; i++) {
+                    const z = -115 - Math.random() * 175; // -115 .. -290
+                    const dist = 100 - z;
+                    const halfH = dist * 0.58;
+                    const halfW = halfH * 2.2;
+
+                    const x = (Math.random() - 0.5) * 2 * halfW;
+                    // Concentrate across upper sky, gently thinning toward the rose horizon
+                    const yNorm = -0.32 + Math.pow(Math.random(), 0.72) * 1.40; // -0.32 .. +1.08
+                    const y = yNorm * halfH;
+
+                    positions[i * 3] = x;
+                    positions[i * 3 + 1] = y;
+                    positions[i * 3 + 2] = z;
+
+                    const horizonFade = (yNorm < 0.0) ? Math.max(0.18, (yNorm + 0.34) / 0.34) : 1.0;
+                    const c = new THREE.Color(starPalette[Math.floor(Math.random() * starPalette.length)]);
+                    const lum = (0.45 + Math.random() * 0.55) * horizonFade;
+
+                    baseColors[i * 3] = c.r * lum;
+                    baseColors[i * 3 + 1] = c.g * lum;
+                    baseColors[i * 3 + 2] = c.b * lum;
+
+                    colors[i * 3] = baseColors[i * 3];
+                    colors[i * 3 + 1] = baseColors[i * 3 + 1];
+                    colors[i * 3 + 2] = baseColors[i * 3 + 2];
+
+                    phases[i] = Math.random() * Math.PI * 2;
+                    speeds[i] = 0.9 + Math.random() * 2.4;
+                }
+
+                const geo = new THREE.BufferGeometry();
+                geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+                geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+
+                const mat = new THREE.PointsMaterial({
+                    size: size,
+                    map: createStarTexture(withGlint),
+                    transparent: true,
+                    opacity: minOpacity,
+                    vertexColors: true,
+                    blending: THREE.AdditiveBlending,
+                    depthWrite: false,
+                    sizeAttenuation: true,
+                    fog: false
+                });
+
+                const pts = new THREE.Points(geo, mat);
+                scene.add(pts);
+                starFieldLayers.push({ points: pts, baseColors, phases, speeds, count });
+            }
+
+            // Layer 1: Fine sparkling distant starfield
+            buildStarLayer(isMobile ? 520 : 850, 2.2, false, 0.92);
+            // Layer 2: Brighter hero stars with delicate 4-point starlight glint
+            buildStarLayer(isMobile ? 75 : 120, 6.2, true, 0.95);
+
+            // Continuous meteor shower (4-5 shooting stars gliding across the night sky)
+            const streakTex = createShootingStarTexture();
+            const meteorColors = [0xffffff, 0xfff0d4, 0xd8ebff, 0xffe0ec, 0xfff6e0, 0xe8f2ff];
+            for (let i = 0; i < 6; i++) {
+                const mat = new THREE.MeshBasicMaterial({
+                    map: streakTex,
+                    color: meteorColors[i % meteorColors.length],
+                    transparent: true,
+                    opacity: 0,
+                    blending: THREE.AdditiveBlending,
+                    depthWrite: false,
+                    side: THREE.DoubleSide,
+                    fog: false
+                });
+                const len = 28 + Math.random() * 18;
+                const thick = 1.7 + Math.random() * 0.9;
+                const mesh = new THREE.Mesh(new THREE.PlaneGeometry(len, thick), mat);
+                mesh.visible = false;
+                scene.add(mesh);
+                shootingStars.push({
+                    mesh,
+                    mat,
+                    active: false,
+                    cooldown: i * 0.35 + Math.random() * 0.25,
+                    age: 0,
+                    duration: 1.4,
+                    vx: 0,
+                    vy: 0
+                });
+            }
+        }
+
+        function updateStarrySky(time, dt) {
+            // Subtle twinkling & imperceptible celestial drift
+            starFieldLayers.forEach((layer, idx) => {
+                const colors = layer.points.geometry.attributes.color.array;
+                const { baseColors, phases, speeds, count } = layer;
+                layer.points.rotation.z = Math.sin(time * 0.015 + idx) * 0.018;
+
+                for (let i = 0; i < count; i++) {
+                    const twinkle = 0.58 + 0.42 * Math.sin(time * speeds[i] + phases[i]);
+                    colors[i * 3]     = baseColors[i * 3] * twinkle;
+                    colors[i * 3 + 1] = baseColors[i * 3 + 1] * twinkle;
+                    colors[i * 3 + 2] = baseColors[i * 3 + 2] * twinkle;
+                }
+                layer.points.geometry.attributes.color.needsUpdate = true;
+            });
+
+            // Continuous shooting star shower (4-5 active across the sky)
+            shootingStars.forEach(s => {
+                if (!s.active) {
+                    s.cooldown -= dt;
+                    if (s.cooldown <= 0) {
+                        const z = -125 - Math.random() * 85;
+                        const dist = 100 - z;
+                        const halfH = dist * 0.56;
+                        const halfW = halfH * 1.95;
+                        const dirX = Math.random() < 0.72 ? 1 : -1;
+
+                        const startX = -dirX * (halfW * (0.15 + Math.random() * 0.85)) + (Math.random() - 0.5) * halfW * 0.55;
+                        const startY = halfH * (0.25 + Math.random() * 0.75);
+                        const speed = 115 + Math.random() * 65;
+                        const angle = dirX > 0
+                            ? (-0.28 - Math.random() * 0.24)
+                            : (Math.PI + 0.28 + Math.random() * 0.24);
+
+                        s.vx = Math.cos(angle) * speed;
+                        s.vy = Math.sin(angle) * speed;
+                        s.mesh.position.set(startX, startY, z);
+                        s.mesh.rotation.z = angle;
+                        s.mesh.visible = true;
+                        s.age = 0;
+                        s.duration = 1.25 + Math.random() * 0.75;
+                        s.active = true;
+                    }
+                } else {
+                    s.age += dt;
+                    const t = s.age / s.duration;
+                    if (t >= 1) {
+                        s.active = false;
+                        s.mesh.visible = false;
+                        s.mat.opacity = 0;
+                        s.cooldown = 0.15 + Math.random() * 0.55;
+                    } else {
+                        s.mesh.position.x += s.vx * dt;
+                        s.mesh.position.y += s.vy * dt;
+                        s.mat.opacity = Math.sin(t * Math.PI) * 0.88;
+                    }
+                }
+            });
+        }
+
+        function createParticleSystem(type, count, size) {
+            const pPositions = [];
+            const pExplodeTargets = [];
+            const pTreeTargets = [];
+            const pHeartTargets = [];
+            const sizes = []; 
+            const phases = []; 
+            
+            for(let i=0; i<count; i++) {
+                // --- TREE Vandiep ---
+                const h = Math.random() * CONFIG.treeHeight; 
+                const y = CONFIG.treeBaseY + h;
+                let radiusRatio = (type === 'gold') ? Math.sqrt(Math.random()) : 0.9 + Math.random()*0.1;
+                const maxR = (1 - (h / CONFIG.treeHeight)) * CONFIG.treeBaseRadius;
+                const r = maxR * radiusRatio; 
+                const theta = Math.random() * Math.PI * 2;
+                pTreeTargets.push(r * Math.cos(theta), y, r * Math.sin(theta));
+
+                // --- EXPLODE Vandiep ---
+                const u = Math.random();
+                const v = Math.random();
+                const phi = Math.acos(2 * v - 1);
+                const lam = 2 * Math.PI * u;
+                let radMult = (type === 'gift') ? 1.2 : 1.0;
+                const rad = CONFIG.explodeRadius * Math.cbrt(Math.random()) * radMult;
+                pExplodeTargets.push(rad * Math.sin(phi) * Math.cos(lam), rad * Math.sin(phi) * Math.sin(lam), rad * Math.cos(phi));
+
+                // --- SOFT HEART Vandiep ---
+                const tHeart = Math.random() * Math.PI * 2;
+                let hx = 16 * Math.pow(Math.sin(tHeart), 3);
+                let hy = 13 * Math.cos(tHeart) - 5 * Math.cos(2*tHeart) - 2 * Math.cos(3*tHeart) - Math.cos(4*tHeart);
+                
+                const rFill = Math.pow(Math.random(), 0.3); // Soft fill Vandiep
+                hx *= rFill; hy *= rFill;
+                let hz = (Math.random() - 0.5) * 8 * rFill; 
+                
+                const noise = 1.0;
+                hx += (Math.random() - 0.5) * noise;
+                hy += (Math.random() - 0.5) * noise;
+                hz += (Math.random() - 0.5) * noise;
+
+                const scaleH = 2.2;
+                pHeartTargets.push(hx * scaleH, hy * scaleH + 5, hz); 
+
+                // --- INIT Vandiep ---
+                pPositions.push(pTreeTargets[i*3], pTreeTargets[i*3+1], pTreeTargets[i*3+2]);
+                sizes.push(size);
+                phases.push(Math.random() * Math.PI * 2);
+            }
+
+            const geo = new THREE.BufferGeometry();
+            geo.setAttribute('position', new THREE.Float32BufferAttribute(pPositions, 3));
+            geo.setAttribute('size', new THREE.Float32BufferAttribute(sizes, 1));
+            
+            // Init colors Vandiep
+            const colors = new Float32Array(count * 3);
+            const baseColor = new THREE.Color();
+            if(type === 'gold') baseColor.setHex(0xFFD700);
+            else if(type === 'red') baseColor.setHex(0xFF0000);
+            else baseColor.setHex(0xFFFFFF);
+
+            for(let i=0; i<count; i++) {
+                colors[i*3] = baseColor.r;
+                colors[i*3+1] = baseColor.g;
+                colors[i*3+2] = baseColor.b;
+            }
+            geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+            
+            geo.userData = { 
+                tree: pTreeTargets, explode: pExplodeTargets, heart: pHeartTargets, 
+                phases: phases, baseColor: baseColor, baseSize: size
+            };
+
+            const mat = new THREE.PointsMaterial({
+                size: size,
+                map: textures[type],
+                transparent: true, opacity: 1.0,
+                vertexColors: true, 
+                blending: (type === 'gift') ? THREE.NormalBlending : THREE.AdditiveBlending, 
+                depthWrite: false,
+                sizeAttenuation: true
+            });
+
+            const points = new THREE.Points(geo, mat);
+            scene.add(points);
+            return points;
+        }
+
+        function createPhotos() {
+            const geo = new THREE.PlaneGeometry(8, 8);
+            const borderGeo = new THREE.PlaneGeometry(9, 9); 
+            const borderMat = new THREE.MeshBasicMaterial({ color: 0xFFD700 }); 
+
+            for(let i=0; i<photoFiles.length; i++) {
+                const mat = new THREE.MeshBasicMaterial({ map: photoTextures[i], side: THREE.DoubleSide });
+                const mesh = new THREE.Mesh(geo, mat);
+                const border = new THREE.Mesh(borderGeo, borderMat);
+                border.position.z = -0.1; 
+                mesh.add(border);
+                mesh.visible = false; mesh.scale.set(0,0,0);
+                scene.add(mesh);
+                photoMeshes.push(mesh);
+            }
+        }
+
+        function createDecorations() {
+            // MERRY CHRISTMAS Vandiep
+            const canvas = document.createElement('canvas');
+            canvas.width = 1024; canvas.height = 256;
+            const ctx = canvas.getContext('2d');
+            ctx.font = 'bold italic 90px "Times New Roman"';
+            ctx.fillStyle = '#FFD700'; ctx.textAlign = 'center';
+            ctx.shadowColor = "#FF0000"; ctx.shadowBlur = 40; 
+            ctx.fillText("MERRY CHRISTMAS", 512, 130);
+            const tex = new THREE.CanvasTexture(canvas);
+            const mat = new THREE.MeshBasicMaterial({ map: tex, transparent: true, blending: THREE.AdditiveBlending });
+            titleMesh = new THREE.Mesh(new THREE.PlaneGeometry(36, 9), mat);
+            titleMesh.position.set(0, 53, 0);
+            scene.add(titleMesh);
+
+            // STAR Vandiep
+            const starCanvas = document.createElement('canvas');
+            starCanvas.width = 128; starCanvas.height = 128;
+            const sCtx = starCanvas.getContext('2d');
+            sCtx.fillStyle = "#FFFF00"; sCtx.shadowColor="#FFF"; sCtx.shadowBlur=20;
+            sCtx.beginPath();
+            const cx=64, cy=64, outer=50, inner=20;
+            for(let i=0; i<5; i++){
+                sCtx.lineTo(cx + Math.cos((18+i*72)/180*Math.PI)*outer, cy - Math.sin((18+i*72)/180*Math.PI)*outer);
+                sCtx.lineTo(cx + Math.cos((54+i*72)/180*Math.PI)*inner, cy - Math.sin((54+i*72)/180*Math.PI)*inner);
+            }
+            sCtx.closePath(); sCtx.fill();
+            const starTex = new THREE.CanvasTexture(starCanvas);
+            const starMat = new THREE.MeshBasicMaterial({ map: starTex, transparent: true, blending: THREE.AdditiveBlending });
+            starMesh = new THREE.Mesh(new THREE.PlaneGeometry(10.5, 10.5), starMat);
+            starMesh.position.set(0, CONFIG.treeBaseY + CONFIG.treeHeight + 2, 0);
+            scene.add(starMesh);
+
+            // I LOVE YOU TEXT Vandiep
+            const loveCanvas = document.createElement('canvas');
+            loveCanvas.width = 1024; loveCanvas.height = 256;
+            const lCtx = loveCanvas.getContext('2d');
+            lCtx.font = 'bold 120px "Segoe UI", sans-serif';
+            lCtx.fillStyle = '#FF69B4'; lCtx.textAlign = 'center';
+            lCtx.shadowColor = "#FF1493"; lCtx.shadowBlur = 40; 
+            lCtx.fillText("I LOVE YOU ❤️", 512, 130);
+            const loveTex = new THREE.CanvasTexture(loveCanvas);
+            const loveMat = new THREE.MeshBasicMaterial({ map: loveTex, transparent: true, blending: THREE.AdditiveBlending });
+            loveMesh = new THREE.Mesh(new THREE.PlaneGeometry(70, 18), loveMat);
+            loveMesh.position.set(0, 0, 20);
+            loveMesh.visible = false;
+            scene.add(loveMesh);
+        }
+
+        function updateParticleGroup(group, type, targetState, speed, handRotY, time) {
+            const positions = group.geometry.attributes.position.array;
+            const sizes = group.geometry.attributes.size.array;
+            const colors = group.geometry.attributes.color.array;
+            const phases = group.geometry.userData.phases;
+            const baseColor = group.geometry.userData.baseColor;
+            const baseSize = group.geometry.userData.baseSize;
+            
+            const targetKey = (targetState === 'TREE') ? 'tree' : (targetState === 'HEART' ? 'heart' : 'explode');
+            const targets = group.geometry.userData[(targetState === 'PHOTO') ? 'explode' : targetKey];
+
+            // 1. Vandiep
+            for(let i=0; i<positions.length; i++) {
+                positions[i] += (targets[i] - positions[i]) * speed;
+            }
+            group.geometry.attributes.position.needsUpdate = true;
+            
+            // 2. COLOR & SIZE Vandiep
+            const count = positions.length / 3;
+            
+            if (targetState === 'TREE') {
+                group.rotation.y += 0.003;
+                
+                for(let i=0; i<count; i++) {
+                    sizes[i] = baseSize;
+                    let brightness = 1.0;
+                    if(type === 'red') {
+                        // RED
+                        brightness = 0.5 + 0.5 * Math.sin(time * 3 + phases[i]);
+                    } else if(type === 'gold') {
+                        // YELLOW
+                        brightness = 0.8 + 0.4 * Math.sin(time * 10 + phases[i]);
+                    }
+                    colors[i*3]   = baseColor.r * brightness;
+                    colors[i*3+1] = baseColor.g * brightness;
+                    colors[i*3+2] = baseColor.b * brightness;
+                }
+                group.geometry.attributes.color.needsUpdate = true;
+                group.geometry.attributes.size.needsUpdate = true;
+
+            } else if (targetState === 'HEART') {
+                group.rotation.y = 0;
+                const beatScale = 1 + Math.abs(Math.sin(time * 3)) * 0.15;
+                group.scale.set(beatScale, beatScale, beatScale);
+
+                // Vandiep
+                for(let i=0; i<count; i++) {
+                    colors[i*3] = baseColor.r; colors[i*3+1] = baseColor.g; colors[i*3+2] = baseColor.b;
+                    if (i % 3 === 0) sizes[i] = baseSize;
+                    else sizes[i] = 0;
+                }
+                group.geometry.attributes.color.needsUpdate = true;
+                group.geometry.attributes.size.needsUpdate = true;
+
+            } else {
+                // EXPLODE
+                group.scale.set(1,1,1);
+                group.rotation.y += (handRotY - group.rotation.y) * 0.1;
+
+                // size, color
+                for(let i=0; i<count; i++) {
+                    sizes[i] = baseSize;
+                    let brightness = 1.0;
+                    if(type === 'gold' || type === 'red') {
+                        brightness = 0.8 + 0.5 * Math.sin(time * 12 + phases[i]);
+                    }
+                    colors[i*3]   = baseColor.r * brightness;
+                    colors[i*3+1] = baseColor.g * brightness;
+                    colors[i*3+2] = baseColor.b * brightness;
+                }
+                group.geometry.attributes.size.needsUpdate = true;
+                group.geometry.attributes.color.needsUpdate = true;
+            }
+        }
+
+        function initPointerControls() {
+            const container = document.getElementById('canvas-container');
+            let downX = 0, downY = 0, lastX = 0;
+            let movedDist = 0;
+            let downTime = 0;
+            let lastTapTime = 0;
+            let activePointerId = null;
+
+            function pickPhotoAt(clientX, clientY) {
+                const rect = renderer.domElement.getBoundingClientRect();
+                pointerNDC.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+                pointerNDC.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+                raycaster.setFromCamera(pointerNDC, camera);
+                const hits = raycaster.intersectObjects(photoMeshes, true);
+                if (hits.length > 0) {
+                    const hitObj = hits[0].object;
+                    return photoMeshes.findIndex(m => m === hitObj || m === hitObj.parent);
+                }
+                return -1;
+            }
+
+            container.addEventListener('pointerdown', (e) => {
+                if (activePointerId !== null) return;
+                activePointerId = e.pointerId;
+                isPointerDragging = true;
+                downX = lastX = e.clientX;
+                downY = e.clientY;
+                movedDist = 0;
+                downTime = Date.now();
+                rotVelocity = 0;
+                container.classList.add('dragging');
+                if (container.setPointerCapture) {
+                    try { container.setPointerCapture(e.pointerId); } catch (_) {}
+                }
+            });
+
+            container.addEventListener('pointermove', (e) => {
+                if (!isPointerDragging || e.pointerId !== activePointerId) return;
+                const dx = e.clientX - lastX;
+                const dy = e.clientY - downY;
+                movedDist += Math.hypot(dx, e.clientY - downY) > 0 ? Math.abs(dx) : 0;
+                movedDist = Math.max(movedDist, Math.hypot(e.clientX - downX, dy));
+                lastX = e.clientX;
+
+                if (state === 'TREE' && movedDist > 18) {
+                    controlMode = 'POINTER';
+                    targetRotY = groupGold.rotation.y;
+                    state = 'EXPLODE';
+                }
+
+                if (state === 'EXPLODE') {
+                    controlMode = 'POINTER';
+                    const rotDelta = dx * (isMobile ? 0.011 : 0.0085);
+                    targetRotY += rotDelta;
+                    rotVelocity = rotDelta;
+                }
+            });
+
+            function endPointer(e) {
+                if (!isPointerDragging || e.pointerId !== activePointerId) return;
+                const totalDx = e.clientX - downX;
+                const elapsed = Date.now() - downTime;
+                isPointerDragging = false;
+                activePointerId = null;
+                container.classList.remove('dragging');
+
+                // Swipe left/right while viewing a zoomed photo switches to next/prev photo
+                if (state === 'PHOTO' && Math.abs(totalDx) > 45 && elapsed < 600) {
+                    controlMode = 'POINTER';
+                    const step = totalDx < 0 ? 1 : -1;
+                    selectedIndex = (selectedIndex + step + photoMeshes.length) % photoMeshes.length;
+                    return;
+                }
+
+                // Treat as a tap/click if pointer barely moved
+                if (movedDist < 12 && elapsed < 450) {
+                    controlMode = 'POINTER';
+                    const now = Date.now();
+                    const isDoubleTap = (now - lastTapTime) < 320;
+                    lastTapTime = now;
+
+                    if (isDoubleTap) {
+                        state = (state === 'HEART') ? 'TREE' : 'HEART';
+                        return;
+                    }
+
+                    if (state === 'TREE') {
+                        targetRotY = groupGold.rotation.y;
+                        rotVelocity = 0;
+                        state = 'EXPLODE';
+                    } else if (state === 'EXPLODE') {
+                        const hitIdx = pickPhotoAt(e.clientX, e.clientY);
+                        if (hitIdx !== -1) {
+                            selectedIndex = hitIdx;
+                            state = 'PHOTO';
+                        } else {
+                            state = 'TREE';
+                        }
+                    } else if (state === 'PHOTO') {
+                        state = 'EXPLODE';
+                    } else if (state === 'HEART') {
+                        state = 'TREE';
+                    }
+                }
+            }
+
+            container.addEventListener('pointerup', endPointer);
+            container.addEventListener('pointercancel', endPointer);
+
+            // Desktop mouse wheel rotates orbiting photos smoothly in EXPLODE mode
+            container.addEventListener('wheel', (e) => {
+                if (state === 'EXPLODE') {
+                    e.preventDefault();
+                    controlMode = 'POINTER';
+                    const delta = (Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY) * 0.0022;
+                    targetRotY += delta;
+                    rotVelocity = delta * 0.35;
+                }
+            }, { passive: false });
+        }
+
+        function animate() {
+            requestAnimationFrame(animate);
+            const time = Date.now() * 0.001;
+            const dt = Math.min(0.05, Math.max(0.001, time - lastFrameTime));
+            lastFrameTime = time;
+            const speed = 0.08;
+
+            if (controlMode === 'HAND') {
+                targetRotY = (handX - 0.5) * 4.0;
+            } else if (state === 'EXPLODE' && !isPointerDragging) {
+                targetRotY += rotVelocity;
+                rotVelocity *= 0.92;
+                if (Math.abs(rotVelocity) < 0.0005) {
+                    targetRotY += 0.16 * dt; // subtle inviting auto-spin when idle
+                }
+            }
+
+            updateStarrySky(time, dt);
+            updateRoseBackdrop(time, dt);
+
+            updateParticleGroup(groupGold, 'gold', state, speed, targetRotY, time);
+            updateParticleGroup(groupRed, 'red', state, speed, targetRotY, time);
+            updateParticleGroup(groupGift, 'gift', state, speed, targetRotY, time);
+
+            photoMeshes.forEach((mesh, i) => {
+                if(!mesh.material.map && photoTextures[i]) {
+                    mesh.material.map = photoTextures[i]; mesh.material.needsUpdate = true;
+                }
+            });
+
+            if (state === 'TREE') {
+                titleMesh.visible = true; starMesh.visible = true; loveMesh.visible = false;
+                titleMesh.scale.lerp(new THREE.Vector3(1,1,1), 0.1);
+                starMesh.rotation.z -= 0.02; 
+                starMesh.material.opacity = 0.7 + 0.3*Math.sin(time*5);
+                photoMeshes.forEach(m => { m.scale.lerp(new THREE.Vector3(0,0,0), 0.1); m.visible = false; });
+
+            } else if (state === 'HEART') {
+                titleMesh.visible = false; starMesh.visible = false; loveMesh.visible = true;
+                photoMeshes.forEach(m => { m.visible = false; });
+                const aspectScale = Math.min(1, camera.aspect * 1.35);
+                const s = (1 + Math.abs(Math.sin(time*3))*0.1) * aspectScale;
+                loveMesh.scale.set(s, s, 1);
+
+            } else if (state === 'EXPLODE') {
+                titleMesh.visible = false; starMesh.visible = false; loveMesh.visible = false;
+                const baseAngle = groupGold.rotation.y; 
+                const angleStep = (Math.PI * 2) / photoMeshes.length;
+                let bestIdx = 0; let maxZ = -999;
+                photoMeshes.forEach((mesh, i) => {
+                    mesh.visible = true;
+                    const angle = baseAngle + i * angleStep;
+                    const x = Math.sin(angle) * CONFIG.photoOrbitRadius;
+                    const z = Math.cos(angle) * CONFIG.photoOrbitRadius;
+                    const y = Math.sin(time + i) * 3; 
+                    mesh.position.lerp(new THREE.Vector3(x, y, z), 0.1);
+                    mesh.lookAt(camera.position);
+                    if (z > maxZ) { maxZ = z; bestIdx = i; }
+                    if (z > 5) { 
+                        const ds = 1.0 + (z/CONFIG.photoOrbitRadius)*0.8; 
+                        mesh.scale.lerp(new THREE.Vector3(ds, ds, ds), 0.1);
+                    } else {
+                        mesh.scale.lerp(new THREE.Vector3(0.6, 0.6, 0.6), 0.1);
+                    }
+                });
+                selectedIndex = bestIdx;
+
+            } else if (state === 'PHOTO') {
+                loveMesh.visible = false;
+                const zoomDist = 40;
+                const zoomZ = camera.position.z - zoomDist;
+                const visibleH = 2 * zoomDist * Math.tan(Math.PI / 6);
+                const visibleW = visibleH * camera.aspect;
+                const targetSize = Math.min(visibleH * 0.54, visibleW * 0.70);
+                const zoomScale = targetSize / 9;
+                photoMeshes.forEach((mesh, i) => {
+                    if (i === selectedIndex) {
+                        mesh.visible = true;
+                        mesh.position.lerp(new THREE.Vector3(0, 0, zoomZ), 0.1);
+                        mesh.scale.lerp(new THREE.Vector3(zoomScale, zoomScale, zoomScale), 0.1);
+                        mesh.lookAt(camera.position); mesh.rotation.z = 0;
+                    } else {
+                        mesh.scale.lerp(new THREE.Vector3(0,0,0), 0.1);
+                    }
+                });
+            }
+            renderer.render(scene, camera);
+        }
+
+        function startSystem() {
+            playMusic();
+            init3D();
+
+            // Gracefully initialize webcam hand tracking if available (touch/mouse always works even without camera)
+            if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || typeof Hands === 'undefined' || typeof Camera === 'undefined') {
+                controlMode = 'POINTER';
+                return;
+            }
+
+            try {
+                const video = document.getElementsByClassName('input_video')[0];
+                const hands = new Hands({locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`});
+                hands.setOptions({
+                    maxNumHands: 2,
+                    modelComplexity: isMobile ? 0 : 1,
+                    minDetectionConfidence: 0.5,
+                    minTrackingConfidence: 0.5
+                });
+
+                hands.onResults(results => {
+                    // --- Hand Logic ---
+                    if (results.multiHandLandmarks && results.multiHandLandmarks.length === 2) {
+                        handDetectedPreviously = true;
+                        controlMode = 'HAND';
+                        const h1 = results.multiHandLandmarks[0]; const h2 = results.multiHandLandmarks[1];
+                        const distIndex = Math.hypot(h1[8].x - h2[8].x, h1[8].y - h2[8].y);
+                        const distThumb = Math.hypot(h1[4].x - h2[4].x, h1[4].y - h2[4].y);
+                        if (distIndex < 0.15 && distThumb < 0.15) {
+                            state = 'HEART'; return;
+                        }
+                    }
+
+                    if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+                        handDetectedPreviously = true;
+                        controlMode = 'HAND';
+                        const lm = results.multiHandLandmarks[0];
+                        handX = lm[9].x; 
+                        const tips = [8,12,16,20]; const wrist = lm[0];
+                        let openDist = 0; tips.forEach(i => openDist += Math.hypot(lm[i].x-wrist.x, lm[i].y-wrist.y));
+                        const avgDist = openDist / 4;
+                        const pinchDist = Math.hypot(lm[4].x-lm[8].x, lm[4].y-lm[8].y);
+
+                        if (avgDist < 0.25) { 
+                            state = 'TREE'; 
+                        } else if (pinchDist < 0.05) {
+                            state = 'PHOTO'; 
+                        } else {
+                            state = 'EXPLODE'; 
+                        }
+                    } else if (handDetectedPreviously) {
+                        handDetectedPreviously = false;
+                        if (controlMode === 'HAND') {
+                            state = 'TREE';
+                        }
+                    }
+                });
+
+                let frameCnt = 0;
+                const cameraUtils = new Camera(video, {
+                    onFrame: async () => {
+                        frameCnt++;
+                        if (isMobile && frameCnt % 2 !== 0) return;
+                        await hands.send({image: video});
+                    },
+                    width: 320,
+                    height: 240,
+                    facingMode: 'user'
+                });
+                Promise.resolve(cameraUtils.start()).catch(() => {
+                    controlMode = 'POINTER';
+                });
+            } catch (_) {
+                controlMode = 'POINTER';
+            }
+        }
+
+        window.addEventListener('resize', updateResponsiveCamera);
+        window.addEventListener('orientationchange', () => setTimeout(updateResponsiveCamera, 150));
+
+        window.addEventListener('load', startSystem);
+    </script>
+</body>
+</html>
